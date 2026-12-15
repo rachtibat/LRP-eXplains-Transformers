@@ -159,7 +159,22 @@ class Composite:
         assert isinstance(dummy_inputs, dict), "dummy_inputs must be a dictionary"
         assert dummy_inputs, "dummy_inputs must not be empty"
 
-        graph = tracer().trace(model, concrete_args=get_concrete_args(model, dummy_inputs.keys()), dummy_inputs=dummy_inputs)
+        tracer = tracer()
+        original_is_leaf_module = tracer.is_leaf_module
+        had_leaf_override = "is_leaf_module" in tracer.__dict__
+
+        def is_leaf_module(m, module_qualified_name):
+            # Tracing through a rule would discard its custom autograd backward.
+            return isinstance(m, WrapModule) or original_is_leaf_module(m, module_qualified_name)
+
+        tracer.is_leaf_module = is_leaf_module
+        try:
+            graph = tracer.trace(model, concrete_args=get_concrete_args(model, dummy_inputs.keys()), dummy_inputs=dummy_inputs)
+        finally:
+            if had_leaf_override:
+                tracer.is_leaf_module = original_is_leaf_module
+            else:
+                del tracer.is_leaf_module
 
         module_types = list(module_map.values())
         for node in graph.nodes:
